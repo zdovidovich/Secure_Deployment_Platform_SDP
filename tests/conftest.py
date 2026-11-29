@@ -28,20 +28,18 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 
-def _install_mock_if_missing(module_name: str, mock_path: str):
-    try:
-        __import__(module_name)
-    except ImportError:
-        if str(MOCKS_DIR) not in sys.path:
-            sys.path.insert(0, str(MOCKS_DIR))
-        import importlib
+def _install_mock(module_name: str, mock_path: str):
+    """Всегда подменяет модуль моком в тестовом окружении."""
+    if str(MOCKS_DIR) not in sys.path:
+        sys.path.insert(0, str(MOCKS_DIR))
+    import importlib
 
-        importlib.import_module(mock_path)
-        sys.modules[module_name] = sys.modules[mock_path]
+    importlib.import_module(mock_path)
+    sys.modules[module_name] = sys.modules[mock_path]
 
 
-_install_mock_if_missing("ansible_runner", "mocks.ansible_runner")
-_install_mock_if_missing("telegram", "mocks.telegram")
+_install_mock("ansible_runner", "mocks.ansible_runner")
+_install_mock("telegram", "mocks.telegram")
 
 from mocks import ansible_runner as ansible_runner_mock  # noqa: E402
 

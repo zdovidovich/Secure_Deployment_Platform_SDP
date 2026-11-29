@@ -36,14 +36,24 @@ class MockRunnerResult:
     ):
         self.status = status
         self.stats = stats if stats is not None else {}
-        self._stdout = stdout
-        self._stderr = stderr
+        self.stdout = _Readable(stdout)
+        self.stderr = _Readable(stderr)
 
     def stdout_read(self):
-        return self._stdout
+        return self.stdout.read()
 
     def stderr_read(self):
-        return self._stderr
+        return self.stderr.read()
+
+
+class _Readable:
+    """Объект с методом read(), имитирующий поток вывода ansible-runner."""
+
+    def __init__(self, content=""):
+        self._content = content
+
+    def read(self):
+        return self._content
 
 
 def _make_result():

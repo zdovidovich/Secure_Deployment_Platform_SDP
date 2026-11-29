@@ -173,7 +173,7 @@ class TestSSEStream:
             assert resp.status_code == 200
             assert resp.mimetype == "text/event-stream"
             # вычитываем первые события (стрим бесконечный до завершения)
-            chunk = next(resp.response.iter_encoded(), b"") if resp.response else b""
+            chunk = next(resp.response, b"") if resp.response else b""
         finally:
             deployment_store.remove(deployment_id)
 

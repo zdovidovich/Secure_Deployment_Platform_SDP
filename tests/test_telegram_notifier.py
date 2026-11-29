@@ -74,6 +74,7 @@ class TestSendWithMockedBot:
                 sent.append({"chat_id": chat_id, "text": text, **kwargs})
 
         monkeypatch.setattr(tn, "Bot", CapturingBot)
+        monkeypatch.setattr(tn, "_PTB_AVAILABLE", True)
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:token")
         return tn.TelegramNotifier(), sent
 
@@ -97,6 +98,7 @@ class TestSendWithMockedBot:
                 raise RuntimeError("network down")
 
         monkeypatch.setattr(tn, "Bot", BrokenBot)
+        monkeypatch.setattr(tn, "_PTB_AVAILABLE", True)
         monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:token")
         notifier = tn.TelegramNotifier()
         # ошибка сети не должна всплывать наружу

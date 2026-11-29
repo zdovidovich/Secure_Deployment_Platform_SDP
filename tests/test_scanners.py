@@ -55,14 +55,16 @@ def mock_subprocess(monkeypatch):
 
 class TestRunBinaryScanner:
     def test_json_parsed(self, mock_subprocess):
-        setup, calls = mock_subprocess(stdout=json.dumps({"a": 1}))
+        setup, calls = mock_subprocess
+        setup(stdout=json.dumps({"a": 1}))
         ok, out, err = run_binary_scanner("tool", ["--json"])
         assert ok is True
         assert out == {"a": 1}
         assert calls[0] == ["tool", "--json"]
 
     def test_invalid_json_fails_gracefully(self, mock_subprocess):
-        setup, _ = mock_subprocess(stdout="not json {{{")
+        setup, _ = mock_subprocess
+        setup(stdout="not json {{{")
         ok, out, err = run_binary_scanner("tool", [])
         assert ok is False
         assert "Failed to parse JSON" in err
@@ -81,7 +83,8 @@ class TestRunBinaryScanner:
 
 class TestTrivyScanImage:
     def test_counts_and_blocking_high(self, mock_subprocess):
-        setup, calls = mock_subprocess(stdout=json.dumps(TRIVY_JSON_OK))
+        setup, calls = mock_subprocess
+        setup(stdout=json.dumps(TRIVY_JSON_OK))
         result = scan_image("/tmp/image.tar", fail_on_severity="HIGH")
         assert result["success"] is True
         assert result["blocked"] is True
@@ -90,31 +93,36 @@ class TestTrivyScanImage:
         assert "--input" in calls[0] and "/tmp/image.tar" in calls[0]
 
     def test_clean_image_not_blocked(self, mock_subprocess):
-        setup, calls = mock_subprocess(stdout=json.dumps(TRIVY_JSON_CLEAN))
+        setup, calls = mock_subprocess
+        setup(stdout=json.dumps(TRIVY_JSON_CLEAN))
         result = scan_image("/tmp/image.tar", fail_on_severity="CRITICAL")
         assert result["blocked"] is False
         assert result["blocking_count"] == 0
 
     def test_none_threshold_never_blocks(self, mock_subprocess):
-        setup, calls = mock_subprocess(stdout=json.dumps(TRIVY_JSON_OK))
+        setup, calls = mock_subprocess
+        setup(stdout=json.dumps(TRIVY_JSON_OK))
         result = scan_image("/tmp/i.tar", fail_on_severity="NONE")
         assert result["blocked"] is False
 
     def test_low_would_block_high_only_when_threshold_low(self, mock_subprocess):
         only_low = {"Results": [{"Vulnerabilities": [{"Severity": "LOW"}]}]}
-        setup, calls = mock_subprocess(stdout=json.dumps(only_low))
+        setup, calls = mock_subprocess
+        setup(stdout=json.dumps(only_low))
         assert scan_image("/tmp/i.tar", fail_on_severity="HIGH")["blocked"] is False
         assert scan_image("/tmp/i.tar", fail_on_severity="LOW")["blocked"] is True
 
     def test_scanner_failure_returns_error(self, mock_subprocess):
-        setup, calls = mock_subprocess(exc=FileNotFoundError())
+        setup, calls = mock_subprocess
+        setup(exc=FileNotFoundError())
         result = scan_image("/tmp/i.tar")
         assert result["success"] is False
         assert result["blocked"] is False
         assert "Binary not found" in result["error"]
 
     def test_registry_scan_passes_credentials(self, mock_subprocess):
-        setup, calls = mock_subprocess(stdout=json.dumps(TRIVY_JSON_CLEAN))
+        setup, calls = mock_subprocess
+        setup(stdout=json.dumps(TRIVY_JSON_CLEAN))
         result = scan_image_by_name(
             "registry.example.com/myapp:1.0",
             fail_on_severity="HIGH",
@@ -128,7 +136,8 @@ class TestTrivyScanImage:
         assert "--password" in cmd and "token" in cmd
 
     def test_registry_scan_without_credentials(self, mock_subprocess):
-        setup, calls = mock_subprocess(stdout=json.dumps(TRIVY_JSON_CLEAN))
+        setup, calls = mock_subprocess
+        setup(stdout=json.dumps(TRIVY_JSON_CLEAN))
         scan_image_by_name("myapp:latest")
         cmd = calls[-1]
         assert "--username" not in cmd and "--password" not in cmd
@@ -154,14 +163,16 @@ class TestHadolint:
             {"level": "warning", "code": "DL3008", "message": "pin versions"},
             {"level": "error", "code": "DL3006", "message": "missing tag"},
         ]
-        setup, calls = mock_subprocess(stdout=json.dumps(issues))
+        setup, calls = mock_subprocess
+        setup(stdout=json.dumps(issues))
         result = scan_dockerfile("/tmp/Dockerfile")
         assert result["success"] is True
         assert len(result["issues"]) == 2
         assert [e["code"] for e in result["errors"]] == ["DL3006"]
 
     def test_scan_binary_missing(self, mock_subprocess):
-        setup, calls = mock_subprocess(exc=FileNotFoundError())
+        setup, calls = mock_subprocess
+        setup(exc=FileNotFoundError())
         result = scan_dockerfile("/tmp/Dockerfile")
         assert result["success"] is False
         assert result["issues"] == []

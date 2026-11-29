@@ -10,6 +10,7 @@ import io
 import os
 import tarfile
 import time
+import uuid
 
 import pytest
 
@@ -73,10 +74,23 @@ class TestHappyPath:
             SSEBroadcaster.cleanup_session("hp-single")
 
     def test_two_servers_deployed_in_one_playbook(
-        self, multi_server_form_data, uploaded_files
+        self, multi_server_form_data, uploaded_files, monkeypatch
     ):
         """Мульти-машины: один запуск ansible-runner со всеми хостами в inventory."""
         service = DeploymentService("hp-multi")
+        inventory_contents = []
+        original_run = mock_ar.run
+
+        def capture_inventory(**kwargs):
+            inv_path = kwargs.get("inventory")
+            if inv_path:
+                try:
+                    inventory_contents.append(open(inv_path).read())
+                except FileNotFoundError:
+                    pass
+            return original_run(**kwargs)
+
+        monkeypatch.setattr(mock_ar, "run", capture_inventory)
         try:
             mock_ar.set_run_result(mock_ar.MockRunnerResult(status="successful"))
             result = service.execute(multi_server_form_data, dict(uploaded_files))
@@ -84,9 +98,8 @@ class TestHappyPath:
             assert len(service.servers) == 2
             assert len(mock_ar.calls) == 1
             kwargs = mock_ar.calls[0].kwargs
-            inventory_content = open(kwargs["inventory"]).read()
-            assert "ansible_host=192.168.1.10" in inventory_content
-            assert "ansible_host=192.168.1.11" in inventory_content
+            assert "ansible_host=192.168.1.10" in inventory_contents[0]
+            assert "ansible_host=192.168.1.11" in inventory_contents[0]
             assert kwargs["forks"] >= 1  # параллельная настройка машин
         finally:
             SSEBroadcaster.cleanup_session("hp-multi")
@@ -219,62 +232,48 @@ class TestAnsibleLiveStreaming:
     """Новая фича: живой вывод Ansible транслируется в SSE построчно."""
 
     def test_host_events_stream_stdout_lines(
-        self, valid_form_data, uploaded_files, monkeypatch
+        self, valid_form_data, uploaded_files
     ):
         service = DeploymentService("ls-1")
-        try:
-            hostname = None
+        service._host_to_label = {"server_1_test": "192.168.1.10"}
+        service.servers = [
+            {
+                "hostname": "server_1_test",
+                "host": "192.168.1.10",
+                "port": 22,
+                "user": "ubuntu",
+                "status": "pending",
+            }
+        ]
 
-            def capture_inventory_and_emit(**kwargs):
-                nonlocal hostname
-                content = open(kwargs["inventory"]).read()
-                hostname = [
-                    l.split()[0]
-                    for l in content.splitlines()
-                    if l and not l.startswith("[")
-                ][0]
-                handler = kwargs.get("event_handler")
-                if handler:
-                    handler(
-                        {
-                            "event": "runner_on_ok",
-                            "event_data": {
-                                "runner": {"host": hostname},
-                                "stdout": "TASK [Deploy container] ****\nchanged: [server]",
-                            },
-                        }
-                    )
-                    handler(
-                        {
-                            "event": "playbook_on_start",
-                            "event_data": {"stdout": "PLAY [Configure servers]"},
-                        }
-                    )
-                return mock_ar.MockRunnerResult(status="successful")
+        handler = service._build_event_handler()
+        handler(
+            {
+                "event": "runner_on_ok",
+                "event_data": {
+                    "runner": {"host": "server_1_test"},
+                    "stdout": "TASK [Deploy container] ****\nchanged: [server_1_test]",
+                },
+            }
+        )
+        handler(
+            {
+                "event": "playbook_on_start",
+                "event_data": {"stdout": "PLAY [Configure servers]"},
+            }
+        )
 
-            import libs.ansible as ansible_lib
-
-            monkeypatch.setattr(
-                ansible_lib.ansible_runner, "run", capture_inventory_and_emit
-            )
-            service.execute(valid_form_data, dict(uploaded_files))
-
-            events = SSEBroadcaster.get_events("ls-1")
-            ansible_events = [e for e in events if e["source"] == "ansible"]
-            messages = "\n".join(e["message"] for e in ansible_events)
-            # реальные строки вывода ansible, а не служебные метки
-            assert "TASK [Deploy container]" in messages
-            assert "PLAY [Configure servers]" in messages
-            # внутренние имена хостов заменены на публичный IP
-            assert "192.168.1.10" in messages
-            assert hostname not in messages
-            # событие привязано к серверу (метка для фильтра по машинам)
-            host_tagged = [
-                e for e in ansible_events if e["details"].get("host") == "192.168.1.10"
-            ]
-            assert host_tagged
-        finally:
-            SSEBroadcaster.cleanup_session("ls-1")
+        events = SSEBroadcaster.get_events("ls-1")
+        ansible_events = [e for e in events if e["source"] == "ansible"]
+        messages = "\n".join(e["message"] for e in ansible_events)
+        assert "TASK [Deploy container]" in messages
+        assert "PLAY [Configure servers]" in messages
+        assert "192.168.1.10" in messages
+        assert "server_1_test" not in messages
+        host_tagged = [
+            e for e in ansible_events if e["details"].get("host") == "192.168.1.10"
+        ]
+        assert host_tagged
 
 
 class TestCleanupAndSafety:

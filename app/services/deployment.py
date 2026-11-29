@@ -101,7 +101,9 @@ class DeploymentService:
 
             lines = [
                 ln
-                for ln in (event_data.get("stdout") or "").splitlines()
+                for ln in (
+                    (event_data.get("event_data") or {}).get("stdout") or ""
+                ).splitlines()
                 if ln.strip()
             ]
             for index, line in enumerate(lines):
@@ -109,7 +111,8 @@ class DeploymentService:
 
         def on_other_event(event_type: str, event_data: dict):
             """События без хоста: баннеры PLAY/TASK, предупреждения, PLAY RECAP."""
-            for line in (event_data.get("stdout") or "").splitlines():
+            inner = event_data.get("event_data") or {}
+            for line in (inner.get("stdout") or "").splitlines():
                 _emit(line, "debug")
 
         return make_host_event_callback(on_host_event, on_other_event)
@@ -284,12 +287,22 @@ class DeploymentService:
             image_source = _scalar(form_data.get("image_source")) or "tar"
 
             # Реестр определяется автоматически из ссылки на образ:
-            # первый сегмент (до первого /), содержащий точку или порт, считается реестром.
+            # первый сегмент (до первого /), содержащий точку (домен) или
+            # двоеточие с портом (цифры после :), считается реестром.
+            # иначе — Docker Hub.
             image_name = validated_data.get("app_deploy_image_name", "")
             first_segment = image_name.split("/", 1)[0] if "/" in image_name else image_name
-            derived_registry = (
-                first_segment if ("." in first_segment or ":" in first_segment) else "https://index.docker.io/v1/"
-            )
+            if "." in first_segment:
+                derived_registry = first_segment
+            elif ":" in first_segment:
+                # после : должны быть цифры (порт), а не тэг вида :latest
+                part_after_colon = first_segment.split(":", 1)[1]
+                if part_after_colon and part_after_colon[0].isdigit():
+                    derived_registry = first_segment
+                else:
+                    derived_registry = "https://index.docker.io/v1/"
+            else:
+                derived_registry = "https://index.docker.io/v1/"
 
             if _flag("enable_trivy"):
                 trivy_fail_on = _scalar(form_data.get("trivy_fail_on"), "HIGH")
