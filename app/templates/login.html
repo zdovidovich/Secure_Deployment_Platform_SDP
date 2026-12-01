@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SDP — Вход</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Libre+Franklin:wght@300;400;500&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/index.css">
+    <style>
+        .login-card {
+            max-width: 400px;
+            margin: 4rem auto;
+            padding: 2.5rem 2rem;
+            background: #1a1a1a;
+            border-radius: 16px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
+            text-align: center;
+        }
+
+        .login-card h1 {
+            font-family: "Cormorant Garamond", serif;
+            font-size: 2rem;
+            margin-bottom: 0.5rem;
+            color: #c0a040;
+        }
+
+        .login-card p.subtitle {
+            font-family: "Libre Franklin", sans-serif;
+            color: #666;
+            margin-bottom: 2rem;
+            font-size: 0.95rem;
+        }
+
+        .login-card .error {
+            color: #d32f2f;
+            margin-bottom: 1.5rem;
+            font-size: 0.9rem;
+            background: #ffebee;
+            padding: 0.75rem;
+            border-radius: 8px;
+        }
+
+        .login-card label {
+            display: block;
+            text-align: left;
+            margin-bottom: 0.5rem;
+            font-family: "Libre Franklin", sans-serif;
+            font-weight: 500;
+            color: #333;
+            font-size: 0.9rem;
+        }
+
+        .login-card input[type="password"] {
+            width: 100%;
+            padding: 0.85rem 1rem;
+            margin-bottom: 1.5rem;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            font-family: "Libre Franklin", sans-serif;
+            font-size: 1rem;
+            box-sizing: border-box;
+        }
+
+        .login-card input[type="password"]:focus {
+            outline: none;
+            border-color: #c0a040;
+        }
+
+        .login-card button.btn-primary {
+            width: 100%;
+            padding: 0.9rem;
+            background: #c0a040;
+            border: none;
+            border-radius: 8px;
+            color: #fff;
+            font-family: "Cormorant Garamond", serif;
+            font-size: 1.15rem;
+            font-weight: 600;
+            cursor: pointer;
+            margin-bottom: 1.5rem;
+        }
+
+        .login-card button.btn-primary:hover {
+            background: #a88830;
+        }
+
+        .login-card .nav-link {
+            font-family: "Libre Franklin", sans-serif;
+            font-size: 0.85rem;
+            color: #666;
+            text-decoration: none;
+        }
+
+        .login-card .nav-link:hover {
+            color: #c0a040;
+            text-decoration: underline;
+        }
+    </style>
+</head>
+
+<body>
+    <nav class="nav">
+        <div class="nav-inner">
+            <p class="logo">SDP</p>
+        </div>
+    </nav>
+
+    <div class="login-card">
+        <h1>Вход</h1>
+        <p class="subtitle">Введите API-токен для доступа к платформе</p>
+
+        {% if error %}
+        <div class="error">{{ error }}</div>
+        {% endif %}
+
+        <form method="POST" action="{{ url_for('deploy.login') }}">
+            <input type="hidden" name="next" value="{{ next or '' }}">
+            <label for="api_token">API-токен</label>
+            <input type="password" id="api_token" name="api_token" required autocomplete="off">
+            <button type="submit" class="btn-primary">Войти</button>
+        </form>
+    </div>
+</body>
+
+</html>

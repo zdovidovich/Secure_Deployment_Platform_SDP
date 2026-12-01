@@ -1,16 +1,55 @@
-from flask import Blueprint, redirect, render_template
+import os
+
+from flask import Blueprint, redirect, render_template, request, session, url_for
 
 from services.deployment_store import deployment_store
 
 web_bp = Blueprint("deploy", __name__, url_prefix="/deploy")
 
 
+def _auth_required(view_func):
+    """Декоратор: если задан SDP_API_KEY, требует авторизованную сессию."""
+
+    def wrapper(*args, **kwargs):
+        if os.getenv("SDP_API_KEY") and not session.get("authenticated"):
+            return redirect(url_for("deploy.login", next=request.path))
+        return view_func(*args, **kwargs)
+
+    wrapper.__name__ = view_func.__name__
+    return wrapper
+
+
+@web_bp.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        token = request.form.get("api_token", "").strip()
+        if os.getenv("SDP_API_KEY") and token == os.getenv("SDP_API_KEY"):
+            session["authenticated"] = True
+            next_url = request.form.get("next") or request.args.get("next")
+            return redirect(next_url or url_for("deploy.index"))
+        return render_template("login.html", error="Неверный токен"), 401
+
+    if not os.getenv("SDP_API_KEY"):
+        return redirect(url_for("deploy.index"))
+    if session.get("authenticated"):
+        return redirect(url_for("deploy.index"))
+    return render_template("login.html", next=request.args.get("next"))
+
+
+@web_bp.route("/logout")
+def logout():
+    session.pop("authenticated", None)
+    return redirect(url_for("deploy.login"))
+
+
 @web_bp.route("/", methods=["GET"])
+@_auth_required
 def index():
     return render_template("index.html")
 
 
 @web_bp.route("/status/<deployment_id>", methods=["GET"])
+@_auth_required
 def status(deployment_id: str):
     job = deployment_store.get(deployment_id)
     if not job:
