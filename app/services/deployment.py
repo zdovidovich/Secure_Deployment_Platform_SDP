@@ -101,9 +101,7 @@ class DeploymentService:
 
             lines = [
                 ln
-                for ln in (
-                    (event_data.get("event_data") or {}).get("stdout") or ""
-                ).splitlines()
+                for ln in (event_data.get("stdout") or "").splitlines()
                 if ln.strip()
             ]
             for index, line in enumerate(lines):
@@ -111,8 +109,7 @@ class DeploymentService:
 
         def on_other_event(event_type: str, event_data: dict):
             """События без хоста: баннеры PLAY/TASK, предупреждения, PLAY RECAP."""
-            inner = event_data.get("event_data") or {}
-            for line in (inner.get("stdout") or "").splitlines():
+            for line in (event_data.get("stdout") or "").splitlines():
                 _emit(line, "debug")
 
         return make_host_event_callback(on_host_event, on_other_event)
