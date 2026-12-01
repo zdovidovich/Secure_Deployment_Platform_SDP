@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SDP — Деплой {{ deployment_id }}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Libre+Franklin:wght@300;400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css') }}">
+    <style>
+        .detail-card { background: var(--dark-card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; margin-top: 1.5rem; box-shadow: var(--shadow); }
+        .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+        @media (max-width: 768px) { .detail-grid { grid-template-columns: 1fr; } }
+        .detail-section h3 { font-family: 'Cormorant Garamond', serif; color: var(--gold); font-size: 1.2rem; margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; }
+        .detail-row { display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .detail-row:last-child { border-bottom: none; }
+        .detail-label { color: var(--text-muted); font-size: 0.85rem; }
+        .detail-value { color: var(--text); font-size: 0.9rem; font-family: 'SF Mono', monospace; }
+        .logs-card { background: var(--dark-light); border-radius: 8px; padding: 1rem; max-height: 400px; overflow-y: auto; font-family: 'SF Mono', 'Fira Code', monospace; font-size: 0.8rem; }
+        .log-entry-detail { padding: 0.25rem 0; border-bottom: 1px solid rgba(255,255,255,0.03); }
+        .log-time { color: var(--text-muted); margin-right: 0.5rem; }
+        .log-source { color: var(--gold-light); margin-right: 0.5rem; }
+        .log-message { color: var(--text); }
+        .log-level-error { color: #f87171; }
+        .log-level-warning { color: #fbbf24; }
+        .log-level-info { color: #34d399; }
+        .log-level-debug { color: #60a5fa; }
+        .btn-back { display: inline-flex; align-items: center; gap: 0.5rem; margin-bottom: 1.5rem; color: var(--gold-light); text-decoration: none; font-size: 0.9rem; }
+        .btn-back:hover { color: var(--text); }
+        .servers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.75rem; }
+        .server-badge { background: var(--dark-light); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; font-size: 0.85rem; }
+        .server-host { color: var(--text); font-weight: 600; }
+        .server-status { color: var(--text-muted); font-size: 0.75rem; margin-top: 0.25rem; display: block; }
+    </style>
+</head>
+<body>
+    <nav class="nav">
+        <div class="nav-inner">
+            <a href="{{ url_for('deploy.index') }}" class="logo">SDP<span>Platform</span></a>
+            <a href="{{ url_for('deploy.history') }}" class="btn-secondary" style="margin-left:auto;">← К истории</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <header class="page-header">
+            <h1>Деплой <span class="gold">{{ deployment_id }}</span></h1>
+            <p class="session-id">Статус: {% if status == 'success' %}Успешно{% elif status == 'error' %}Ошибка{% elif status == 'running' %}Выполняется{% else %}Ожидание{% endif %} · Создан: {{ created_at[:19].replace('T', ' ') if created_at else '-' }}</p>
+        </header>
+
+        <div class="detail-grid">
+            <div class="detail-card">
+                <h3>Общая информация</h3>
+                <div class="detail-row"><span class="detail-label">ID</span><span class="detail-value">{{ deployment_id }}</span></div>
+                <div class="detail-row"><span class="detail-label">Статус</span><span class="detail-value" style="color: {% if status == 'success' %}#34d399{% elif status == 'error' %}#f87171{% elif status == 'running' %}#60a5fa{% else %}#a0a0a0{% endif %};">{% if status == 'success' %}✅ Успешно{% elif status == 'error' %}❌ Ошибка{% elif status == 'running' %}🔄 Выполняется{% else %}⏳ Ожидание{% endif %}</span></div>
+                <div class="detail-row"><span class="detail-label">Создан</span><span class="detail-value">{{ created_at[:19].replace('T', ' ') if created_at else '-' }}</span></div>
+                <div class="detail-row"><span class="detail-label">Серверов</span><span class="detail-value">{{ servers|length }}</span></div>
+            </div>
+
+            <div class="detail-card">
+                <h3>Целевые серверы</h3>
+                {% if servers %}
+                <div class="servers-grid">
+                    {% for s in servers %}
+                    <div class="server-badge"><span class="server-host">{{ s.host }}:{{ s.port }}</span><span class="server-status">{{ s.user }} · {{ s.status or 'pending' }}</span></div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p style="color: var(--text-muted); font-size: 0.85rem;">Серверы не определены</p>
+                {% endif %}
+            </div>
+
+            <div class="detail-card" style="max-height: 300px; overflow-y: auto;">
+                <h3>Конфигурация деплоя</h3>
+                {% if form_data %}
+                <pre style="font-size: 0.75rem; color: var(--text-muted); white-space: pre-wrap;">{{ form_data | tojson(indent=2) }}</pre>
+                {% else %}
+                <p style="color: var(--text-muted); font-size: 0.85rem;">Конфигурация не сохранена</p>
+                {% endif %}
+            </div>
+
+            <div class="detail-card">
+                <h3>Результат</h3>
+                {% if result %}
+                {% if result.success %}
+                <p style="color: #34d399;">✅ Деплой завершён успешно</p>
+                {% elif result.error %}
+                <p style="color: #f87171;">❌ Ошибка: {{ result.error }}</p>
+                {% else %}
+                <pre style="font-size: 0.75rem; color: var(--text-muted); white-space: pre-wrap;">{{ result | tojson(indent=2) }}</pre>
+                {% endif %}
+                {% else %}
+                <p style="color: var(--text-muted); font-size: 0.85rem;">Результат пока недоступен</p>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="detail-card">
+            <h3>Логи выполнения ({{ logs|length }} событий)</h3>
+            <div class="logs-card">
+                {% if logs %}
+                {% for log in logs %}
+                <div class="log-entry-detail">
+                    <span class="log-time">{{ log.timestamp[:19].replace('T', ' ') if log.timestamp else '-' }}</span>
+                    <span class="log-source">[{{ log.source }}]</span>
+                    <span class="log-message log-level-{{ log.level }}">{{ log.message }}</span>
+                </div>
+                {% endfor %}
+                {% else %}
+                <p style="color: var(--text-muted); font-size: 0.85rem;">Логи не найдены</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</body>
+</html>

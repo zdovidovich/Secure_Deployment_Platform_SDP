@@ -17,6 +17,7 @@ TESTS_DIR = Path(__file__).parent
 PROJECT_ROOT = TESTS_DIR.parent
 APP_DIR = PROJECT_ROOT / "app"
 MOCKS_DIR = TESTS_DIR / "mocks"
+SDP_DB = PROJECT_ROOT / "sdp.db"
 
 # tests/ в sys.path, чтобы пакеты mocks и сами тесты импортировались стабильно
 if str(TESTS_DIR) not in sys.path:
@@ -42,6 +43,20 @@ _install_mock("ansible_runner", "mocks.ansible_runner")
 _install_mock("telegram", "mocks.telegram")
 
 from mocks import ansible_runner as ansible_runner_mock  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def clean_sdp_db():
+    """Удаляет sdp.db до и после тестовой сессии, чтобы тесты не засоряли базу."""
+    from services.deployment_db import deployment_db
+
+    if SDP_DB.exists():
+        SDP_DB.unlink()
+    deployment_db._init_db()
+    yield
+    if SDP_DB.exists():
+        SDP_DB.unlink()
+    deployment_db._init_db()
 
 
 @pytest.fixture(autouse=True)

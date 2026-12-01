@@ -101,6 +101,24 @@ def run_full_configuring(
     )
 
 
+def run_full_configuring_streaming(
+    extravars: dict,
+    file_path_inventory,
+    event_callback: Optional[Callable] = None,
+    forks: int = 10,
+):
+    """
+    Потоковый вариант run_full_configuring с выводом логов в реальном времени.
+    """
+    return run_playbook_streaming(
+        "configure.yml",
+        extravars,
+        file_path_inventory,
+        event_callback=event_callback,
+        forks=forks,
+    )
+
+
 def run_playbook(
     playbook,
     extravars: dict,
@@ -123,6 +141,45 @@ def run_playbook(
         **kwargs,
     )
     return result
+
+
+def run_playbook_streaming(
+    playbook,
+    extravars: dict,
+    file_path_inventory,
+    event_callback: Optional[Callable] = None,
+    forks: int = 10,
+):
+    """
+    Запускает плейбук с потоковой передачей событий в реальном времени.
+
+    Использует ansible_runner.Runner с .start() (неблокирующий запуск) и
+    итерируется по .events, чтобы получать логи Ansible по мере их появления,
+    а не одной пачкой в конце.
+
+    Возвращает Runner объект с полями: .status, .stats, .stdout, .stderr.
+    """
+    extravars.update({"ansible_become": "True"})
+
+    runner = ansible_runner.Runner(
+        private_data_dir=get_base_dir_ansible(),
+        inventory=file_path_inventory,
+        playbook=os.path.join(get_base_dir_ansible(), playbook),
+        host_pattern="all",
+        extravars=extravars,
+        envvars={"ANSIBLE_NOCOLOR": "true"},
+        forks=forks,
+    )
+
+    # Неблокирующий запуск: вернётся сразу, выполнение продолжится в фоне
+    runner.start()
+
+    # Итерируемся по событиям в реальном времени по мере их поступления
+    for event in runner.events:
+        if event_callback is not None:
+            event_callback(event)
+
+    return runner
 
 
 def run_role(

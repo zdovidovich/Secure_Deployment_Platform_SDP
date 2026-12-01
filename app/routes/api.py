@@ -98,13 +98,40 @@ def create_deployment():
     file_paths = _build_file_paths()
     job = deployment_store.create()
 
+    # Персистируем конфигурацию формы в SQLite
+    deployment_store.save_active_form_data(job.deployment_id, form_data)
+
     def run_in_background():
         try:
-            job.service.execute(form_data, file_paths)
+            result = job.service.execute(form_data, file_paths)
+            # Сохраняем финальный результат в SQLite
+            deployment_store.save_active_result(
+                job.deployment_id,
+                job.service.status,
+                result=result,
+                servers=job.service.servers,
+            )
+            # Переносим логи из SSE-бриджер в SQLite
+            events = SSEBroadcaster.get_events(job.deployment_id)
+            for ev in events:
+                details = ev.get("details") or {}
+                deployment_store.add_log(
+                    job.deployment_id,
+                    ev.get("level", "info"),
+                    ev.get("message", ""),
+                    ev.get("source", "deployment"),
+                    details if isinstance(details, dict) else {},
+                )
         except Exception as exc:
             job.service.status = "error"
             job.service.result = {"error": f"Critical error: {str(exc)}"}
             job.service.logger.error(f"Critical error: {str(exc)}")
+            deployment_store.save_active_result(
+                job.deployment_id,
+                job.service.status,
+                result=job.service.result,
+                servers=job.service.servers,
+            )
 
     thread = threading.Thread(target=run_in_background, daemon=True)
     thread.start()
@@ -161,8 +188,11 @@ def stream_deployment(deployment_id: str):
             events = SSEBroadcaster.get_events(deployment_id, last_index)
 
             for event in events:
-                yield f"data: {json.dumps(event)}\n\n"
+                yield f"data: {json.dumps(event)}\n\n".encode("utf-8")
                 last_index += 1
+
+            # Keepalive-комментарий prevents Werkzeug/nginx от буферизации SSE-потока
+            yield b": keepalive\n\n"
 
             current_job = deployment_store.get(deployment_id)
             if not current_job:
@@ -171,17 +201,17 @@ def stream_deployment(deployment_id: str):
             if current_job.service.status in ["success", "error"]:
                 yield (
                     f"data: {json.dumps({'type': 'finished', 'status': current_job.service.status})}\n\n"
-                )
-                time.sleep(5)
+                ).encode("utf-8")
+                time.sleep(2)
                 SSEBroadcaster.cleanup_session(deployment_id)
-                deployment_store.remove(deployment_id)
                 break
 
-            time.sleep(0.5)
+            time.sleep(0.2)
 
     return Response(
         generate(),
         mimetype="text/event-stream",
+        direct_passthrough=True,
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",

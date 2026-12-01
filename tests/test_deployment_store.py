@@ -29,7 +29,10 @@ class TestDeploymentStore:
         store = DeploymentStore()
         job = store.create()
         store.remove(job.deployment_id)
-        assert store.get(job.deployment_id) is None
+        # remove убирает только из памяти, запись остаётся в SQLite
+        assert job.deployment_id not in store._jobs
+        # get() находит запись в БД (гибридное хранение)
+        assert store.get(job.deployment_id) is not None
 
     def test_remove_missing_is_noop(self):
         DeploymentStore().remove("nope")  # без исключения

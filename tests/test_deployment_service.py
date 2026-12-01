@@ -74,32 +74,32 @@ class TestHappyPath:
             SSEBroadcaster.cleanup_session("hp-single")
 
     def test_two_servers_deployed_in_one_playbook(
-        self, multi_server_form_data, uploaded_files, monkeypatch
+        self, multi_server_form_data, uploaded_files
     ):
         """Мульти-машины: один запуск ansible-runner со всеми хостами в inventory."""
         service = DeploymentService("hp-multi")
         inventory_contents = []
-        original_run = mock_ar.run
+        original_init = mock_ar.Runner.__init__
 
-        def capture_inventory(**kwargs):
+        def capturing_init(self, **kwargs):
+            original_init(self, **kwargs)
             inv_path = kwargs.get("inventory")
             if inv_path:
                 try:
                     inventory_contents.append(open(inv_path).read())
                 except FileNotFoundError:
                     pass
-            return original_run(**kwargs)
 
-        monkeypatch.setattr(mock_ar, "run", capture_inventory)
+        mock_ar.Runner.__init__ = capturing_init
         try:
             mock_ar.set_run_result(mock_ar.MockRunnerResult(status="successful"))
             result = service.execute(multi_server_form_data, dict(uploaded_files))
             assert service.status == "success", result
             assert len(service.servers) == 2
             assert len(mock_ar.calls) == 1
-            kwargs = mock_ar.calls[0].kwargs
             assert "ansible_host=192.168.1.10" in inventory_contents[0]
             assert "ansible_host=192.168.1.11" in inventory_contents[0]
+            kwargs = mock_ar.calls[0].kwargs
             assert kwargs["forks"] >= 1  # параллельная настройка машин
         finally:
             SSEBroadcaster.cleanup_session("hp-multi")
@@ -197,29 +197,33 @@ class TestAnsibleFailure:
             SSEBroadcaster.cleanup_session("af-1")
 
     def test_unreachable_host_marked_in_servers(
-        self, multi_server_form_data, uploaded_files, monkeypatch
+        self, multi_server_form_data, uploaded_files
     ):
         service = DeploymentService("af-2")
         try:
-            # имя хоста узнаем из inventory-вызова: server_2_<uid>
-            def run_with_stats(**kwargs):
-                hostnames = []
-                content = open(kwargs["inventory"]).read()
-                for line in content.splitlines():
-                    if line and not line.startswith("["):
-                        hostnames.append(line.split()[0])
-                mock_ar.set_run_result(
-                    mock_ar.MockRunnerResult(
-                        status="failed",
-                        stats={"dark": {hostnames[1]: {}}},
-                    )
-                )
-                mock_ar.calls.append(mock_ar.RunCall(kwargs=kwargs))
-                return mock_ar._make_result()
+            original_init = mock_ar.Runner.__init__
 
-            import libs.ansible as ansible_lib
+            def capturing_init(self, **kwargs):
+                original_init(self, **kwargs)
+                inv_path = kwargs.get("inventory")
+                if inv_path:
+                    try:
+                        content = open(inv_path).read()
+                        hostnames = []
+                        for line in content.splitlines():
+                            if line and not line.startswith("["):
+                                hostnames.append(line.split()[0])
+                        if len(hostnames) > 1:
+                            mock_ar.set_run_result(
+                                mock_ar.MockRunnerResult(
+                                    status="failed",
+                                    stats={"dark": {hostnames[1]: {}}},
+                                )
+                            )
+                    except FileNotFoundError:
+                        pass
 
-            monkeypatch.setattr(ansible_lib.ansible_runner, "run", run_with_stats)
+            mock_ar.Runner.__init__ = capturing_init
             service.execute(multi_server_form_data, dict(uploaded_files))
 
             statuses = {s["host"]: s["status"] for s in service.servers}

@@ -1,7 +1,7 @@
 from threading import Lock
 from typing import Dict, Optional
 
-from libs.ansible import make_host_event_callback, run_full_configuring
+from libs.ansible import make_host_event_callback, run_full_configuring_streaming
 from libs.hadolint import format_hadolint_result, scan_dockerfile
 from libs.telegram_notifier import (
     notify_deploy_error,
@@ -439,7 +439,9 @@ class DeploymentService:
                 ),
             }
 
-            ansible_result = run_full_configuring(
+            self.logger.info("Запуск Ansible playbook...")
+
+            ansible_result = run_full_configuring_streaming(
                 extra_vars,
                 inventory_path,
                 event_callback=self._build_event_handler(),

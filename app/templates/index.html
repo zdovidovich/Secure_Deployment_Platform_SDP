@@ -25,6 +25,26 @@
             <h1>Secure <span class="gold">Deployment</span> Platform</h1>
         </header>
 
+        <!-- Селектор предыдущих деплоев -->
+        {% if recent_deployments %}
+        <div class="form-card">
+            <div class="form-section">
+                <h3>📋 Предыдущие деплои</h3>
+                <p class="section-hint">Выберите существующий деплой, чтобы заполнить форму его настройками</p>
+                <div class="form-group full-width">
+                    <label for="previous_deployment">Загрузить настройки из деплоя</label>
+                    <select id="previous_deployment" name="previous_deployment" class="form-select-small">
+                        <option value="">— Выберите деплой —</option>
+                        {% for d in recent_deployments %}
+                        <option value="{{ d.id }}">{{ d.id }} · {{ d.status }} · {{ d.created_at[:19].replace('T', ' ') if d.created_at else '-' }}</option>
+                        {% endfor %}
+                    </select>
+                    <div class="hint">После выбора деплоя его настройки подставятся в форму. Файлы (SSH-ключ, образ) нужно будет выбрать заново.</div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
         <form action="/api/v1/deployments" method="POST" enctype="multipart/form-data" id="deployForm">
             <div class="form-card">
 
@@ -540,6 +560,80 @@
                 });
             }
         });
+
+        // --- Загрузка настроек из предыдущего деплоя ---
+        const prevDeploySelect = document.getElementById('previous_deployment');
+        if (prevDeploySelect) {
+            prevDeploySelect.addEventListener('change', async function () {
+                const deploymentId = this.value;
+                if (!deploymentId) return;
+                try {
+                    const response = await fetch(`/deploy/api/deployment/${deploymentId}`);
+                    if (!response.ok) throw new Error('Не удалось загрузить деплой');
+                    const data = await response.json();
+                    const formData = data.form_data || {};
+                    const servers = data.servers || [];
+
+                    const scalarFields = {
+                        'ssh_hardening_port': formData.ssh_hardening_port || '22',
+                        'telegram_chat_id': formData.telegram_chat_id || '',
+                        'app_deploy_container_name': formData.app_deploy_container_name || '',
+                        'app_deploy_image_name': formData.app_deploy_image_name || '',
+                        'app_host_port': formData.app_host_port || '8080',
+                        'app_container_port': formData.app_container_port || '80',
+                        'app_deploy_cpus': formData.app_deploy_cpus || '',
+                        'app_deploy_memory': formData.app_deploy_memory || '',
+                        'app_deploy_volumes': formData.app_deploy_volumes || '',
+                        'app_deploy_envs': formData.app_deploy_envs || '',
+                    };
+                    Object.entries(scalarFields).forEach(([key, value]) => {
+                        const el = document.querySelector(`[name="${key}"]`);
+                        if (el) { el.value = value; if (el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') el.dispatchEvent(new Event('change')); }
+                    });
+
+                    const checkboxFields = ['enable_fail2ban_for_ssh','enable_selinux','ssh_hardening_disable_pass','enable_container_fail2ban','enable_trivy','app_deploy_ro_fs'];
+                    checkboxFields.forEach(name => {
+                        const el = document.querySelector(`[name="${name}"]`);
+                        if (el) { const val = formData[name]; el.checked = val === 'on' || val === true || val === 'true'; el.dispatchEvent(new Event('change')); }
+                    });
+
+                    const imageSource = formData.image_source || 'tar';
+                    const radio = document.querySelector(`[name="image_source"][value="${imageSource}"]`);
+                    if (radio) { radio.checked = true; radio.dispatchEvent(new Event('change')); }
+
+                    const trivyFailOn = formData.trivy_fail_on || 'HIGH';
+                    const trivySelect = document.getElementById('trivy_fail_on');
+                    if (trivySelect) trivySelect.value = trivyFailOn;
+
+                    if (servers && servers.length) {
+                        const cards = serverListEl.querySelectorAll('.server-card');
+                        cards.forEach((card, idx) => {
+                            if (idx === 0) {
+                                const h = card.querySelector('[name="ansible_host"]');
+                                const p = card.querySelector('[name="ansible_port"]');
+                                const u = card.querySelector('[name="ansible_user"]');
+                                if (h && servers[0].host) h.value = servers[0].host;
+                                if (p && servers[0].port) p.value = servers[0].port;
+                                if (u && servers[0].user) u.value = servers[0].user;
+                            } else { card.remove(); }
+                        });
+                        for (let i = 1; i < servers.length; i++) {
+                            serverListEl.appendChild(createServerCard());
+                            const card = serverListEl.lastElementChild;
+                            const h = card.querySelector('[name="ansible_host"]');
+                            const p = card.querySelector('[name="ansible_port"]');
+                            const u = card.querySelector('[name="ansible_user"]');
+                            if (h && servers[i].host) h.value = servers[i].host;
+                            if (p && servers[i].port) p.value = servers[i].port;
+                            if (u && servers[i].user) u.value = servers[i].user;
+                        }
+                        renumberServers();
+                    }
+                } catch (error) {
+                    alert('Ошибка загрузки деплоя: ' + error.message);
+                }
+            });
+        }
     </script>
 </body>
 

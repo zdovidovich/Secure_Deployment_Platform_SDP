@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SDP — История деплоев</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Libre+Franklin:wght@300;400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/index.css') }}">
+    <style>
+        .table-card {
+            background: var(--dark-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.5rem;
+            margin-top: 1.5rem;
+            box-shadow: var(--shadow);
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            text-align: left;
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+            font-size: 0.9rem;
+        }
+        th {
+            color: var(--gold);
+            font-family: 'Cormorant Garamond', serif;
+            font-weight: 600;
+        }
+        tr:hover {
+            background: rgba(212, 175, 55, 0.05);
+        }
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.25rem 0.75rem;
+            border-radius: 9999px;
+            font-size: 0.8rem;
+            border: 1px solid var(--border);
+        }
+        .status-success { background: rgba(16, 185, 129, 0.15); color: #34d399; border-color: rgba(16, 185, 129, 0.3); }
+        .status-error { background: rgba(239, 68, 68, 0.15); color: #f87171; border-color: rgba(239, 68, 68, 0.3); }
+        .status-running { background: rgba(59, 130, 246, 0.15); color: #60a5fa; border-color: rgba(59, 130, 246, 0.3); }
+        .status-pending { background: rgba(212, 175, 55, 0.15); color: var(--gold-light); border-color: var(--border); }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+        .empty-state {
+            text-align: center;
+            padding: 3rem;
+            color: var(--text-muted);
+        }
+        .btn-back {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 1.5rem;
+            color: var(--gold-light);
+            text-decoration: none;
+            font-size: 0.9rem;
+        }
+        .btn-back:hover {
+            color: var(--text);
+        }
+        .id-cell {
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            font-size: 0.8rem;
+        }
+    </style>
+</head>
+<body>
+    <nav class="nav">
+        <div class="nav-inner">
+            <a href="{{ url_for('deploy.index') }}" class="logo">SDP<span>Platform</span></a>
+            <a href="{{ url_for('deploy.index') }}" class="btn-secondary" style="margin-left:auto;">← На главную</a>
+        </div>
+    </nav>
+
+    <div class="container">
+        <header class="page-header">
+            <h1>История <span class="gold">деплоев</span></h1>
+            <p class="session-id">Всего развёртываний: {{ deployments|length }}</p>
+        </header>
+
+        {% if deployments %}
+        <div class="table-card">
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID деплоя</th>
+                        <th>Статус</th>
+                        <th>Создан</th>
+                        <th>Обновлён</th>
+                        <th>Серверов</th>
+                        <th>Действие</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for d in deployments %}
+                    <tr>
+                        <td class="id-cell">{{ d.id }}</td>
+                        <td>
+                            <span class="status-badge status-{{ d.status }}">
+                                <span class="status-dot" style="background: {% if d.status == 'success' %}#34d399{% elif d.status == 'error' %}#f87171{% elif d.status == 'running' %}#60a5fa{% else %}#a0a0a0{% endif %};"></span>
+                                {% if d.status == 'success' %}Успех
+                                {% elif d.status == 'error' %}Ошибка
+                                {% elif d.status == 'running' %}Выполняется
+                                {% else %}Ожидание
+                                {% endif %}
+                            </span>
+                        </td>
+                        <td>{{ d.created_at[:19].replace('T', ' ') if d.created_at else '-' }}</td>
+                        <td>{{ d.updated_at[:19].replace('T', ' ') if d.updated_at else '-' }}</td>
+                        <td>
+                            {% if d.servers_json %}
+                                {% set servers = d.servers_json | fromjson %}
+                                {{ servers|length }}
+                            {% else %}-{% endif %}
+                        </td>
+                        <td>
+                            <a href="{{ url_for('deploy.deployment_detail', deployment_id=d.id) }}" class="btn-secondary">Открыть</a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <h2>Нет развёртываний</h2>
+            <p>Запустите первое деплоирование с главной страницы.</p>
+            <a href="{{ url_for('deploy.index') }}" class="btn-primary" style="width: auto; margin-top: 1rem;">Перейти на главную</a>
+        </div>
+        {% endif %}
+    </div>
+</body>
+</html>
