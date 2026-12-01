@@ -10,34 +10,73 @@
 
 ### Requirements
 
-1. Master Node 
+1. Master Node
 
-Install using Docker:
+SDP можно запустить тремя способами: через Docker, через `docker-compose` или напрямую на хосте.
 
+#### Вариант А — Docker Compose (рекомендуется)
+
+Создайте файл `.env` (пример в `.env.example`):
+
+```bash
+cp .env.example .env
+# отредактируйте SDP_API_KEY и SDP_SECRET_KEY
 ```
+
+Запуск только SDP (доступ по `http://localhost:8080`):
+
+```bash
+docker compose up --build
+```
+
+Запуск SDP + Nginx reverse proxy с TLS (доступ по `https://localhost`):
+
+```bash
+docker compose -f docker-compose.with-nginx.yml up --build
+```
+
+Для варианта с Nginx положите SSL-сертификаты в папку `./certs/`:
+- `./certs/fullchain.pem` — сертификат (цепочка)
+- `./certs/privkey.pem` — приватный ключ
+
+Nginx автоматически редиректит HTTP (80) → HTTPS (443) и отключает буферизацию, чтобы логи Ansible шли в прямом эфире (SSE).
+
+#### Вариант Б — Docker
+
+```bash
 docker pull f0ra1n/sdp
 docker run -p {your_host_port}:8080 -d f0ra1n/sdp
 ```
 
-Install directly on your pc:
+#### Вариант В — Прямая установка на ПК
 
-Requirements:
+Требования:
 
-- only Linux
+- только Linux
 - python3
-- Ansible (tested on core == 2.20)
-- git 
+- Ansible (проверено на core == 2.20)
+- git
 - trivy
 - hadolint
-- community.docker for ansible-galaxy (`ansible-galaxy collection install community.docker`)
+- community.docker для ansible-galaxy (`ansible-galaxy collection install community.docker`)
 
-```
+```bash
 git clone https://github.com/zdovidovich/Secure_Deployment_Platform_SDP.git
 cd Secure_Deployment_Platform_SDP
 python3 -m venv .venv
 .venv/bin/pip install -r app/requirements.txt
 .venv/bin/python3 ./app/app.py
 ```
+
+#### Переменные окружения
+
+| Переменная | Описание | Обязательная |
+|------------|----------|--------------|
+| `SDP_API_KEY` | API-токен для доступа к веб-интерфейсу и API. Если задан — перед открытием страницы потребуется ввести токен на странице входа (`/deploy/login`). API-запросы требуют заголовок `X-API-Key`. | Нет |
+| `SDP_SECRET_KEY` | Секретный ключ для шифрования cookie-сессий Flask. Если не задан — генерируется случайный при каждом запуске. | Нет |
+| `TELEGRAM_BOT_TOKEN` | Токен бота Telegram для уведомлений о деплое (start / success / failure). | Нет |
+
+Если `SDP_API_KEY` задан, на веб-страницах появится экран входа (как в HashiCorp Vault). После успешной аутентификации сессия хранится в зашифрованной cookie.
 ### API
 
 The application now exposes a lightweight HTTP API from the same monolith.

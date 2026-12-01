@@ -1,0 +1,14 @@
+version: "3.8"
+
+services:
+  sdp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sdp
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - SDP_API_KEY=${SDP_API_KEY:-}
+      - SDP_SECRET_KEY=${SDP_SECRET_KEY:-}
