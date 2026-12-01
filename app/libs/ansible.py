@@ -1,5 +1,7 @@
 import ansible_runner
 import os
+import threading
+from types import SimpleNamespace
 from typing import Callable, Optional
 
 from libs.utils import get_project_root
@@ -23,10 +25,19 @@ def get_base_dir_ansible():
 
 
 def _get_event_host(event_data: dict) -> Optional[str]:
-    """Достаёт имя хоста из события ansible-runner (для любых типов событий)."""
+    """Достаёт имя хоста из события ansible-runner (для любых типов событий).
+
+    Реальный формат события от callback plugin ansible-runner:
+    ``{"event": "runner_on_ok", "event_data": {"host": "server_1", ...}}`` —
+    поле ``host`` лежит непосредственно в ``event_data``. Вложенный вариант
+    (``event_data.runner.host``) поддерживается как резервный для моков/старых форматов.
+    """
     data = event_data.get("event_data") or {}
-    runner = data.get("runner") or {}
-    return runner.get("host") or data.get("host")
+    host = data.get("host")
+    if not host:
+        runner = data.get("runner") or {}
+        host = runner.get("host")
+    return host or None
 
 
 def make_host_event_callback(
@@ -151,17 +162,21 @@ def run_playbook_streaming(
     forks: int = 10,
 ):
     """
-    Запускает плейбук с потоковой передачей событий в реальном времени.
+    Запускает плейбук с передачей событий Ansible в реальном времени.
 
-    Использует ansible_runner.Runner с .start() (неблокирующий запуск) и
-    итерируется по .events, чтобы получать логи Ansible по мере их появления,
-    а не одной пачкой в конце.
+    Реального API вида ``ansible_runner.Runner(...).start()`` / ``.events`` не
+    существует (``Runner`` — это класс результата, а не исполнителя), поэтому
+    здесь используется корректный механизм стриминга ansible-runner: параметр
+    ``event_handler``. Колбэк вызывается отдельным потоком-читателем сразу по
+    мере поступления каждого события из артефактов запуска, а не одной пачкой
+    после завершения.
 
-    Возвращает Runner объект с полями: .status, .stats, .stdout, .stderr.
+    Возвращает объект с полями .status, .stats, .stdout, .stderr (как и
+    ansible_runner.run), дождавшись окончания выполнения плейбука.
     """
     extravars.update({"ansible_become": "True"})
 
-    runner = ansible_runner.Runner(
+    kwargs = dict(
         private_data_dir=get_base_dir_ansible(),
         inventory=file_path_inventory,
         playbook=os.path.join(get_base_dir_ansible(), playbook),
@@ -170,16 +185,46 @@ def run_playbook_streaming(
         envvars={"ANSIBLE_NOCOLOR": "true"},
         forks=forks,
     )
+    if event_callback is not None:
+        kwargs["event_handler"] = event_callback
 
-    # Неблокирующий запуск: вернётся сразу, выполнение продолжится в фоне
-    runner.start()
+    # ansible_runner.run блокирует до конца плейбука, но event_handler
+    # вызывается внутри в реальном времени; поток здесь нужен лишь для того,
+    # чтобы интерфейс функции оставался тем же, что у прежней реализации.
+    holder = {}
+    error = {}
 
-    # Итерируемся по событиям в реальном времени по мере их поступления
-    for event in runner.events:
-        if event_callback is not None:
-            event_callback(event)
+    def _worker():
+        try:
+            holder["runner"] = ansible_runner.run(**kwargs)
+        except Exception as exc:  # noqa: BLE001
+            error["exc"] = exc
 
-    return runner
+    thread = threading.Thread(target=_worker, daemon=True)
+    thread.start()
+    thread.join()
+
+    if "exc" in error:
+        raise error["exc"]
+
+    runner = holder["runner"]
+    # Нормализуем доступ к stdout/stderr: в ansible-runner это либо строка,
+    # либо файловый объект (в зависимости от версии/режима).
+    return SimpleNamespace(
+        status=getattr(runner, "status", "failed"),
+        stats=getattr(runner, "stats", {}) or {},
+        stdout=_as_readable(getattr(runner, "stdout", "")),
+        stderr=_as_readable(getattr(runner, "stderr", "")),
+        rc=getattr(runner, "rc", None),
+        raw=runner,
+    )
+
+
+def _as_readable(value):
+    """Приводит stdout/stderr ansible-runner к объекту с методом read()."""
+    if hasattr(value, "read"):
+        return value
+    return SimpleNamespace(read=lambda: value or "")
 
 
 def run_role(

@@ -14,7 +14,9 @@ from libs.ansible import (
     make_host_event_callback,
     run_check,
     run_full_configuring,
+    run_full_configuring_streaming,
     run_playbook,
+    run_playbook_streaming,
 )
 from mocks import ansible_runner as mock_ar
 
@@ -27,7 +29,15 @@ class TestPaths:
 
 
 class TestGetEventHost:
-    def test_runner_nested_host(self):
+    def test_real_runner_format_host_in_event_data(self):
+        # Настоящий формат событий ansible-runner: host прямо в event_data
+        event = {
+            "event": "runner_on_ok",
+            "event_data": {"host": "server_1_abcd", "task": "ping"},
+        }
+        assert _get_event_host(event) == "server_1_abcd"
+
+    def test_runner_nested_host_fallback(self):
         event = {"event_data": {"runner": {"host": "server_1_abcd"}}}
         assert _get_event_host(event) == "server_1_abcd"
 
@@ -112,3 +122,100 @@ class TestRunnerCalls:
     def test_nocolor_env_set(self):
         run_check("/tmp/inv")
         assert mock_ar.calls[-1].kwargs["envvars"]["ANSIBLE_NOCOLOR"] == "true"
+
+
+class TestStreamingFunctions:
+    """Стриминговые обёртки должны использовать реальный API ansible-runner."""
+
+    def test_mock_does_not_emulate_fake_api(self):
+        # В настоящем ansible-runner у Runner (объекта результата) нет ни
+        # .start(), ни .events — мок обязан это воспроизводить, иначе тесты
+        # будут проходить против несуществующего интерфейса.
+        assert not hasattr(mock_ar.Runner, "start")
+        assert not hasattr(mock_ar.Runner, "events")
+
+    def test_run_playbook_streaming_uses_run_with_event_handler(self):
+        events = []
+
+        def handler(event):
+            events.append(event)
+            return True
+
+        mock_ar.add_event(
+            {
+                "event": "runner_on_ok",
+                "event_data": {"host": "server_1_x", "stdout": "ok: [server_1_x]"},
+            }
+        )
+        result = run_playbook_streaming(
+            "configure.yml", {"a": 1}, "/tmp/inv", event_callback=handler, forks=7
+        )
+
+        kwargs = mock_ar.calls[-1].kwargs
+        assert kwargs["event_handler"] is handler
+        assert kwargs["playbook"].endswith("configure.yml")
+        assert kwargs["extravars"]["ansible_become"] == "True"
+        assert kwargs["forks"] == 7
+        # события дошли до колбэка в реальном времени
+        assert len(events) == 1
+        # результат совместим с interface deployment.execute()
+        assert result.status == "successful"
+        assert result.stats == {}
+        assert result.stdout.read() == ""
+        assert result.stderr.read() == ""
+
+    def test_run_full_configuring_streaming_runs_configure_playbook(self):
+        received = []
+        mock_ar.add_event(
+            {"event": " playbook_on_start", "event_data": {"stdout": "PLAY [all]"}}
+        )
+        result = run_full_configuring_streaming(
+            {"x": 2},
+            "/tmp/inv",
+            event_callback=lambda e: received.append(e) or True,
+        )
+        kwargs = mock_ar.calls[-1].kwargs
+        assert kwargs["playbook"].endswith("configure.yml")
+        assert kwargs["extravars"]["x"] == 2
+        assert len(received) == 1
+        assert result.status == "successful"
+
+    def test_run_playbook_streaming_without_callback(self):
+        result = run_playbook_streaming("p.yml", {}, "/tmp/inv")
+        assert "event_handler" not in mock_ar.calls[-1].kwargs
+        assert result.status == "successful"
+
+    def test_run_playbook_streaming_propagates_failure_status(self):
+        mock_ar.set_run_result(
+            mock_ar.MockRunnerResult(
+                status="failed",
+                stats={"failures": {"server_1_x": {}}},
+                stderr="fatal: ...",
+            )
+        )
+        result = run_playbook_streaming("configure.yml", {}, "/tmp/inv")
+        assert result.status == "failed"
+        assert result.stats["failures"] == {"server_1_x": {}}
+        assert result.stderr.read() == "fatal: ..."
+
+    def test_run_playbook_streaming_propagates_exception(self, monkeypatch):
+        def boom(**kwargs):
+            raise RuntimeError("ansible exploded")
+
+        monkeypatch.setattr(ansible_lib.ansible_runner, "run", boom)
+        with pytest.raises(RuntimeError, match="ansible exploded"):
+            run_playbook_streaming("configure.yml", {}, "/tmp/inv")
+
+    def test_stdout_string_is_normalized_to_readable(self, monkeypatch):
+        class _StrResult:
+            status = "successful"
+            stats = {}
+            stdout = "PLAY RECAP *"  # строка, не файловый объект
+            stderr = ""
+            rc = 0
+
+        monkeypatch.setattr(
+            ansible_lib.ansible_runner, "run", lambda **kw: _StrResult()
+        )
+        result = run_playbook_streaming("configure.yml", {}, "/tmp/inv")
+        assert result.stdout.read() == "PLAY RECAP *"

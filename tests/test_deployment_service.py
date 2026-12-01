@@ -57,6 +57,16 @@ def stats_for(hostnames, kind="ok"):
     return {kind: {h: {} for h in hostnames}, "processed": {h: {} for h in hostnames}}
 
 
+def _wrap_run(original_run, before):
+    """Возвращает обёртку mock run(), выполняющую callback до запуска."""
+
+    def wrapper(**kwargs):
+        before(**kwargs)
+        return original_run(**kwargs)
+
+    return wrapper
+
+
 class TestHappyPath:
     def test_successful_deployment_single_server(
         self, valid_form_data, uploaded_files
@@ -74,32 +84,29 @@ class TestHappyPath:
             SSEBroadcaster.cleanup_session("hp-single")
 
     def test_two_servers_deployed_in_one_playbook(
-        self, multi_server_form_data, uploaded_files
+        self, multi_server_form_data, uploaded_files, monkeypatch
     ):
         """Мульти-машины: один запуск ansible-runner со всеми хостами в inventory."""
         service = DeploymentService("hp-multi")
-        inventory_contents = []
-        original_init = mock_ar.Runner.__init__
+        captured = {}
 
-        def capturing_init(self, **kwargs):
-            original_init(self, **kwargs)
-            inv_path = kwargs.get("inventory")
-            if inv_path:
-                try:
-                    inventory_contents.append(open(inv_path).read())
-                except FileNotFoundError:
-                    pass
+        def on_run(**kwargs):
+            with open(kwargs["inventory"]) as inv:
+                captured["content"] = inv.read()
 
-        mock_ar.Runner.__init__ = capturing_init
+        monkeypatch.setattr(mock_ar, "run", _wrap_run(mock_ar.run, on_run))
         try:
             mock_ar.set_run_result(mock_ar.MockRunnerResult(status="successful"))
             result = service.execute(multi_server_form_data, dict(uploaded_files))
             assert service.status == "success", result
             assert len(service.servers) == 2
             assert len(mock_ar.calls) == 1
-            assert "ansible_host=192.168.1.10" in inventory_contents[0]
-            assert "ansible_host=192.168.1.11" in inventory_contents[0]
+            # inventory передаётся путём к временному файлу со всеми хостами;
+            # читаем его в момент вызова run() — после execute() файл удаляется
             kwargs = mock_ar.calls[0].kwargs
+            inventory_content = captured["content"]
+            assert "ansible_host=192.168.1.10" in inventory_content
+            assert "ansible_host=192.168.1.11" in inventory_content
             assert kwargs["forks"] >= 1  # параллельная настройка машин
         finally:
             SSEBroadcaster.cleanup_session("hp-multi")
@@ -197,37 +204,34 @@ class TestAnsibleFailure:
             SSEBroadcaster.cleanup_session("af-1")
 
     def test_unreachable_host_marked_in_servers(
-        self, multi_server_form_data, uploaded_files
+        self, multi_server_form_data, uploaded_files, monkeypatch
     ):
         service = DeploymentService("af-2")
         try:
-            original_init = mock_ar.Runner.__init__
+            # Имя второго хоста из inventory известно только после его
+            # генерации внутри execute(), поэтому читаем inventory-файл
+            # прямо из kwargs реального вызова ansible_runner.run().
+            def on_run(**kwargs):
+                content = open(kwargs["inventory"]).read()
+                hostnames = [
+                    line.split()[0]
+                    for line in content.splitlines()
+                    if line and not line.startswith("[")
+                ]
+                if len(hostnames) > 1:
+                    mock_ar.set_run_result(
+                        mock_ar.MockRunnerResult(
+                            status="failed",
+                            stats={"dark": {hostnames[1]: {}}},
+                        )
+                    )
 
-            def capturing_init(self, **kwargs):
-                original_init(self, **kwargs)
-                inv_path = kwargs.get("inventory")
-                if inv_path:
-                    try:
-                        content = open(inv_path).read()
-                        hostnames = []
-                        for line in content.splitlines():
-                            if line and not line.startswith("["):
-                                hostnames.append(line.split()[0])
-                        if len(hostnames) > 1:
-                            mock_ar.set_run_result(
-                                mock_ar.MockRunnerResult(
-                                    status="failed",
-                                    stats={"dark": {hostnames[1]: {}}},
-                                )
-                            )
-                    except FileNotFoundError:
-                        pass
+            monkeypatch.setattr(mock_ar, "run", _wrap_run(mock_ar.run, on_run))
 
-            mock_ar.Runner.__init__ = capturing_init
             service.execute(multi_server_form_data, dict(uploaded_files))
 
             statuses = {s["host"]: s["status"] for s in service.servers}
-            assert statuses["192.168.1.11"] == "unreachable"
+            assert statuses["192.168.1.11"] == "unreachable", statuses
         finally:
             SSEBroadcaster.cleanup_session("af-2")
 
