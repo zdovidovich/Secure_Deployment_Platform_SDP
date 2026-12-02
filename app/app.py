@@ -1,14 +1,16 @@
 import os
 
-from flask import Flask, redirect, session
+from flask import Flask, redirect, session, jsonify
 
 from routes import api_bp, web_bp
+from swagger import swagger_bp
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SDP_SECRET_KEY", os.urandom(24).hex())
 
 app.register_blueprint(web_bp)
 app.register_blueprint(api_bp)
+app.register_blueprint(swagger_bp)
 
 
 @app.route("/")

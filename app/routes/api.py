@@ -61,11 +61,177 @@ def _get_form_data():
 
 @api_bp.route("/health", methods=["GET"])
 def health():
+    """
+    Проверка работоспособности API
+    ---
+    tags:
+      - System
+    responses:
+      200:
+        description: Сервис доступен
+        schema:
+          type: object
+          properties:
+            status:
+              type: string
+              example: ok
+    """
     return jsonify({"status": "ok"})
 
 
 @api_bp.route("/deployments", methods=["POST"])
 def create_deployment():
+    """
+    Запуск нового деплоя
+    ---
+    tags:
+      - Deployments
+    security:
+      - ApiKey: []
+    consumes:
+      - multipart/form-data
+    parameters:
+      - in: formData
+        name: image_source
+        type: string
+        required: true
+        enum: [tar, registry]
+        description: Способ подачи образа: tar (загрузить архив) или registry (из реестра)
+      - in: formData
+        name: ssh_key
+        type: file
+        required: true
+        description: Приватный SSH-ключ для подключения к целевым серверам
+      - in: formData
+        name: docker_image
+        type: file
+        required: false
+        description: TAR-архив с образом Docker (обязателен, если image_source=tar)
+      - in: formData
+        name: dockerfile
+        type: file
+        required: false
+        description: Dockerfile для Hadolint-анализа (опционально)
+      - in: formData
+        name: ansible_host[]
+        type: string
+        required: true
+        description: IP-адрес целевого сервера (можно несколько полей для нескольких серверов)
+      - in: formData
+        name: ansible_port[]
+        type: string
+        required: false
+        description: SSH-порт целевого сервера (по умолчанию 22)
+      - in: formData
+        name: ansible_user[]
+        type: string
+        required: true
+        description: Имя пользователя для SSH-подключения
+      - in: formData
+        name: app_deploy_image_name
+        type: string
+        required: true
+        description: Имя образа Docker (например, myapp:latest)
+      - in: formData
+        name: app_deploy_container_name
+        type: string
+        required: true
+        description: Имя контейнера
+      - in: formData
+        name: app_host_port
+        type: string
+        required: true
+        description: Порт хоста
+      - in: formData
+        name: app_container_port
+        type: string
+        required: true
+        description: Порт контейнера
+      - in: formData
+        name: enable_trivy
+        type: string
+        required: false
+        description: Включить сканирование уязвимостей Trivy (on/true/1)
+      - in: formData
+        name: trivy_fail_on
+        type: string
+        required: false
+        enum: [CRITICAL, HIGH, MEDIUM, LOW, NONE]
+        description: Порог блокировки деплоя при уязвимостях
+      - in: formData
+        name: enable_fail2ban_for_ssh
+        type: string
+        required: false
+        description: Включить fail2ban для SSH
+      - in: formData
+        name: ssh_hardening_disable_pass
+        type: string
+        required: false
+        description: Запретить парольную аутентификацию SSH
+      - in: formData
+        name: ssh_hardening_port
+        type: string
+        required: false
+        description: Порт SSH после hardening
+      - in: formData
+        name: enable_selinux
+        type: string
+        required: false
+        description: Включить SELinux (enforcing) на целевых серверах
+      - in: formData
+        name: app_deploy_ro_fs
+        type: string
+        required: false
+        description: Запуск контейнера с read-only filesystem
+      - in: formData
+        name: app_deploy_envs
+        type: string
+        required: false
+        description: Переменные окружения для контейнера (формат KEY=value, по одной на строку)
+      - in: formData
+        name: app_deploy_volumes
+        type: string
+        required: false
+        description: Монтируемые volumes (формат host:container, по одной на строку)
+      - in: formData
+        name: telegram_chat_id
+        type: string
+        required: false
+        description: ID чата Telegram для уведомлений
+      - in: header
+        name: X-API-Key
+        type: string
+        required: false
+        description: API-токен (если задан SDP_API_KEY в окружении)
+    responses:
+      202:
+        description: Деплой принят в обработку
+        schema:
+          type: object
+          properties:
+            deployment_id:
+              type: string
+              example: a1b2c3d4e5f6
+            status:
+              type: string
+              example: pending
+            created_at:
+              type: string
+              example: "2024-01-01T00:00:00+00:00"
+            status_url:
+              type: string
+              example: /api/v1/deployments/a1b2c3d4e5f6
+            events_url:
+              type: string
+              example: /api/v1/deployments/a1b2c3d4e5f6/events
+            web_url:
+              type: string
+              example: /deploy/status/a1b2c3d4e5f6
+      400:
+        description: Ошибка валидации входных данных
+      401:
+        description: Неверный или отсутствующий API-ключ
+    """
     auth_error = _check_api_key()
     if auth_error:
         return auth_error
@@ -126,6 +292,48 @@ def create_deployment():
 
 @api_bp.route("/deployments/<deployment_id>", methods=["GET"])
 def get_deployment(deployment_id: str):
+    """
+    Получить статус деплоя по ID
+    ---
+    tags:
+      - Deployments
+    security:
+      - ApiKey: []
+    parameters:
+      - in: path
+        name: deployment_id
+        type: string
+        required: true
+        description: ID деплоя
+      - in: header
+        name: X-API-Key
+        type: string
+        required: false
+        description: API-токен
+    responses:
+      200:
+        description: Информация о деплое
+        schema:
+          type: object
+          properties:
+            deployment_id:
+              type: string
+            created_at:
+              type: string
+            status:
+              type: string
+              example: success
+            servers:
+              type: array
+              items:
+                type: object
+            result:
+              type: object
+      404:
+        description: Деплой не найден
+      401:
+        description: Неверный или отсутствующий API-ключ
+    """
     auth_error = _check_api_key()
     if auth_error:
         return auth_error
@@ -147,6 +355,32 @@ def get_deployment(deployment_id: str):
 
 @api_bp.route("/deployments/<deployment_id>/events", methods=["GET"])
 def stream_deployment(deployment_id: str):
+    """
+    SSE-поток событий деплоя в реальном времени
+    ---
+    tags:
+      - Deployments
+    security:
+      - ApiKey: []
+    parameters:
+      - in: path
+        name: deployment_id
+        type: string
+        required: true
+        description: ID деплоя
+      - in: header
+        name: X-API-Key
+        type: string
+        required: false
+        description: API-токен
+    responses:
+      200:
+        description: Поток событий (text/event-stream)
+      404:
+        description: Деплой не найден
+      401:
+        description: Неверный или отсутствующий API-ключ
+    """
     auth_error = _check_api_key()
     if auth_error:
         return auth_error
