@@ -3,4 +3,7 @@ __pycache__/
 *.log
 *.tmp
 env
+.env
 artifacts
+certs
+inventory
