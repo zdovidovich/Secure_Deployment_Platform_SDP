@@ -13,14 +13,23 @@ RUN pip install --no-cache-dir --upgrade pip==26.0.1 && \
         
 RUN ansible-galaxy collection install --no-cache community.docker
 
-RUN wget -q https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz -O /tmp/trivy.tar.gz && \
+ARG TRIVY_VERSION=0.76.2
+ARG HADOLINT_VERSION=2.15.1
+
+RUN set -eux; \
+    TRIVY_SHA256="bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"; \
+    wget -q "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -O /tmp/trivy.tar.gz; \
+    echo "${TRIVY_SHA256}  /tmp/trivy.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/trivy.tar.gz -C /tmp && \
     mv /tmp/trivy /usr/local/bin/trivy && \
     chmod +x /usr/local/bin/trivy && \
     rm /tmp/trivy.tar.gz && \
     trivy image --download-db-only
 
-RUN wget -q https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-x86_64 -O /tmp/hadolint && \
+RUN set -eux; \
+    HADOLINT_SHA256="c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507"; \
+    wget -q "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64" -O /tmp/hadolint; \
+    echo "${HADOLINT_SHA256}  /tmp/hadolint" | sha256sum -c -; \
     mv /tmp/hadolint /usr/local/bin/hadolint && \
     chmod +x /usr/local/bin/hadolint
 
@@ -28,4 +37,4 @@ COPY . /SDP/
 
 EXPOSE 8080
 
-CMD ["python", "./app/app.py"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "4", "--chdir", "/SDP/app", "app:app"]
