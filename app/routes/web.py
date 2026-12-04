@@ -2,6 +2,7 @@ import os
 
 from flask import Blueprint, redirect, render_template, request, session, url_for
 
+from libs.rate_limit import limiter
 from services.deployment_store import deployment_store
 
 web_bp = Blueprint("deploy", __name__, url_prefix="/deploy")
@@ -20,6 +21,7 @@ def _auth_required(view_func):
 
 
 @web_bp.route("/login", methods=["GET", "POST"])
+@limiter.limit("5 per minute")
 def login():
     if request.method == "POST":
         token = request.form.get("api_token", "").strip()

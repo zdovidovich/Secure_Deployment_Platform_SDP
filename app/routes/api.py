@@ -1,10 +1,12 @@
 import json
 import os
+import shutil
 import threading
 import time
 
 from flask import Blueprint, Response, jsonify, request
 
+from libs.rate_limit import limiter
 from libs.temp_files import save_temp_file
 from services.deployment_store import deployment_store
 from sse.broadcaster import SSEBroadcaster
@@ -68,18 +70,29 @@ def health():
       - System
     responses:
       200:
-        description: Сервис доступен
-        schema:
-          type: object
-          properties:
-            status:
-              type: string
-              example: ok
+        description: Сервис доступен и все зависимости на месте
+      503:
+        description: Сервис доступен, но некоторые зависимости отсутствуют
     """
-    return jsonify({"status": "ok"})
+    deps = {
+        "ansible": shutil.which("ansible") is not None,
+        "trivy": shutil.which("trivy") is not None,
+        "hadolint": shutil.which("hadolint") is not None,
+    }
+    all_ok = all(deps.values())
+    return (
+        jsonify(
+            {
+                "status": "ok" if all_ok else "degraded",
+                "dependencies": deps,
+            }
+        ),
+        200 if all_ok else 503,
+    )
 
 
 @api_bp.route("/deployments", methods=["POST"])
+@limiter.limit("10 per minute")
 def create_deployment():
     """
     Запуск нового деплоя
@@ -264,9 +277,22 @@ def create_deployment():
     file_paths = _build_file_paths()
     job = deployment_store.create()
 
+    # Определяем IP инициатора Deployment.
+    # За обратным прокси (nginx) берём первый IP из X-Forwarded-For,
+    # иначе — remote_addr.
+    ip_address = request.headers.get("X-Forwarded-For", request.remote_addr)
+    if ip_address:
+        ip_address = ip_address.split(",")[0].strip()
+    user_agent = request.headers.get("User-Agent")
+
     def run_in_background():
         try:
-            job.service.execute(form_data, file_paths)
+            job.service.execute(
+                form_data,
+                file_paths,
+                ip_address=ip_address,
+                user_agent=user_agent,
+            )
         except Exception as exc:
             job.service.status = "error"
             job.service.result = {"error": f"Critical error: {str(exc)}"}

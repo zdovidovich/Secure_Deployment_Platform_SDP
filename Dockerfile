@@ -3,8 +3,14 @@ FROM python:3.13.18-alpine
 WORKDIR /SDP
 
 RUN apk update && apk upgrade
-RUN apk add --no-cache ansible=14.0.0-r0 openssh-client=10.3_p1-r2
+RUN apk add --no-cache ansible=14.0.0-r0 openssh-client=10.3_p1-r2 curl
 RUN rm -rf /var/lib/apk /etc/apk/cache
+
+# Непривилегированный пользователь для запуска приложения
+RUN addgroup -S sdp && adduser -S sdp -G sdp
+
+# Директория для аудит-логов деплоев (пробрасывается как volume в docker-compose)
+RUN mkdir -p /var/log/sdp/deployments && chown -R sdp:sdp /var/log/sdp
 
 
 COPY ./app/requirements.txt /SDP/app/requirements.txt
@@ -33,8 +39,16 @@ RUN set -eux; \
     mv /tmp/hadolint /usr/local/bin/hadolint && \
     chmod +x /usr/local/bin/hadolint
 
-COPY . /SDP/
+COPY --chown=sdp:sdp . /SDP/
+
+# Делаем директории записываемыми для sdp пользователя (inventory для Ansible, логи)
+RUN chown -R sdp:sdp /SDP/ansible/inventory /SDP/app
 
 EXPOSE 8080
 
+# Запуск через production WSGI-сервер Gunicorn от имени sdp пользователя
+USER sdp
 CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "4", "--chdir", "/SDP/app", "app:app"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD curl -f http://localhost:8080/health || exit 1

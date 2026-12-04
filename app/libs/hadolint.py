@@ -24,7 +24,7 @@ def scan_dockerfile(file_path: str, format: str = "json") -> dict:
     return {"success": True, "issues": issues, "errors": errors, "error": None}
 
 
-def format_hadolint_result(issues: list | dict) -> str:
+def format_hadolint_result(issues: list | dict) -> tuple[int, str]:
     """
     Форматирует вывод Hadolint в читаемую строку.
 
@@ -32,15 +32,13 @@ def format_hadolint_result(issues: list | dict) -> str:
         issues: Список словарей с проблемами или один словарь
 
     Returns:
-        Красиво отформатированная строка с результатами проверки
+        Кортеж (result_code, formatted_text), где result_code = 1 если есть ошибки уровня error
     """
     if isinstance(issues, dict):
         issues = [issues]
 
     if not issues:
-        return "Hadolint: проблем не обнаружено"
-
-    result_code = 0
+        return 0, "Hadolint: проблем не обнаружено"
 
     level_labels = {
         "error": "ERROR",
@@ -53,12 +51,12 @@ def format_hadolint_result(issues: list | dict) -> str:
 
     for issue in issues:
         level = issue.get("level", "info")
-        if issue == "error":
-            result_code = 1
         if level in grouped:
             grouped[level].append(issue)
         else:
             grouped["info"].append(issue)
+
+    result_code = 1 if grouped["error"] else 0
 
     output_lines = []
     output_lines.append("Результаты проверки Hadolint:")

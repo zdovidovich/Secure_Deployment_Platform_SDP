@@ -5,11 +5,14 @@ services:
       dockerfile: Dockerfile
     container_name: sdp
     restart: unless-stopped
+    volumes:
+      - sdp_logs:${SDP_AUDIT_LOG_DIR:-/var/log/sdp}
     expose:
       - "8080"
     environment:
       - SDP_API_KEY=${SDP_API_KEY:-}
       - SDP_SECRET_KEY=${SDP_SECRET_KEY:-}
+      - SDP_AUDIT_LOG_DIR=${SDP_AUDIT_LOG_DIR:-/var/log/sdp}
     networks:
       - sdp-network
 
@@ -31,3 +34,6 @@ services:
 networks:
   sdp-network:
     driver: bridge
+
+volumes:
+  sdp_logs:

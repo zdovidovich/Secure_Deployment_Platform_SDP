@@ -7,3 +7,4 @@ env
 artifacts
 certs
 inventory
+.ruff_cache

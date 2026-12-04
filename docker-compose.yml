@@ -10,3 +10,10 @@ services:
     environment:
       - SDP_API_KEY=${SDP_API_KEY:-}
       - SDP_SECRET_KEY=${SDP_SECRET_KEY:-}
+      - SDP_AUDIT_LOG_DIR=${SDP_AUDIT_LOG_DIR:-/var/log/sdp}
+    volumes:
+      - sdp_logs:/var/log/sdp
+
+
+volumes:
+  sdp_logs:

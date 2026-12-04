@@ -13,6 +13,7 @@ from libs.temp_files import cleanup_specific_files, create_inventory_temp_file
 from libs.trivy import format_trivy_result, scan_image, scan_image_by_name
 from libs.validation import validate_all_data
 from sse.broadcaster import SSEBroadcaster
+from libs.audit import log_deploy_started, log_deploy_finished
 
 try:
     from libs.telegram_notifier import TelegramNotifier
@@ -208,7 +209,13 @@ class DeploymentService:
         )
         self._send_telegram(body, chat_id)
 
-    def execute(self, form_data: dict, file_paths: dict) -> Dict:
+    def execute(
+        self,
+        form_data: dict,
+        file_paths: dict,
+        ip_address: Optional[str] = None,
+        user_agent: Optional[str] = None,
+    ) -> Dict:
         """
         Главный метод: выполняет весь пайплайн деплоя.
 
@@ -223,6 +230,13 @@ class DeploymentService:
         try:
             self.status = "running"
             self.logger.info("Запуск процесса деплоя...")
+
+            log_deploy_started(
+                self.session_id,
+                ip_address,
+                user_agent,
+                form_data,
+            )
 
             telegram_chat_id = self._extract_telegram_chat_id(form_data)
             if telegram_chat_id:
@@ -246,14 +260,19 @@ class DeploymentService:
                 self.status = "error"
                 self.result = {"error": "Validation failed", "details": errors}
                 self.logger.error(f"Валидация не пройдена: {errors}")
+                log_deploy_finished(
+                    self.session_id,
+                    self.status,
+                    error="Validation failed",
+                )
                 return self.result
 
             if dockerfile_path:
                 self.logger.info("Проверка Dockerfile (Hadolint)...")
                 hadolint_result = scan_dockerfile(dockerfile_path)
                 if hadolint_result["success"]:
-                    formatted = format_hadolint_result(hadolint_result["issues"])
-                    self.logger.hadolint(formatted[-1])
+                    _code, formatted = format_hadolint_result(hadolint_result["issues"])
+                    self.logger.hadolint(formatted)
                     if hadolint_result.get("errors"):
                         self.status = "error"
                         self.result = {
@@ -472,6 +491,11 @@ class DeploymentService:
                     "stderr": ansible_result.stderr.read(),
                 }
                 self.logger.error("Ansible завершился с ошибкой")
+                log_deploy_finished(
+                    self.session_id,
+                    self.status,
+                    error="Ansible playbook failed",
+                )
                 telegram_chat_id = self._extract_telegram_chat_id(form_data)
                 if telegram_chat_id:
                     self._send_telegram_failed(
@@ -483,6 +507,7 @@ class DeploymentService:
             else:
                 self.status = "success"
                 self.logger.info("Деплой успешно завершён!")
+                log_deploy_finished(self.session_id, self.status)
                 self.logger.info(
                     "Возможно были изменены настройки безопасности на RHEL-системах: для применения SELinux может потребоваться перезагрузка."
                 )
@@ -508,6 +533,11 @@ class DeploymentService:
             self.status = "error"
             self.result = {"error": f"Unexpected error: {str(exc)}"}
             self.logger.error(f"Критическая ошибка: {str(exc)}")
+            log_deploy_finished(
+                self.session_id,
+                self.status,
+                error=f"Unexpected error: {exc}",
+            )
 
             telegram_chat_id = self._extract_telegram_chat_id(form_data)
             if telegram_chat_id:
