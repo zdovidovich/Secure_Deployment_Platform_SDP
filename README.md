@@ -36,8 +36,8 @@ docker compose -f docker-compose.with-nginx.yml up --build
 ```
 
 Для варианта с Nginx положите SSL-сертификаты в папку `./certs/`:
-- `./certs/fullchain.pem` — сертификат (цепочка)
-- `./certs/privkey.pem` — приватный ключ
+- `./certs/ssl.crt` — сертификат (цепочка)
+- `./certs/crt.key` — приватный ключ
 
 Nginx автоматически редиректит HTTP (80) → HTTPS (443) и отключает буферизацию, чтобы логи Ansible шли в прямом эфире (SSE).
 
