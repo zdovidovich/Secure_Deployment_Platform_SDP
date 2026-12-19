@@ -4,7 +4,7 @@ import shutil
 import threading
 import time
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, session
 
 from libs.rate_limit import limiter
 from libs.temp_files import save_temp_file
@@ -15,12 +15,20 @@ api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
 
 def _check_api_key():
+    """
+    Разрешает доступ, если SDP_API_KEY не задан (режим без авторизации),
+    либо запрос пришёл с валидным заголовком X-API-Key (программный доступ),
+    либо с авторизованной веб-сессией (cookie — браузер уже вошёл через /deploy/login).
+    """
     configured_api_key = os.getenv("SDP_API_KEY")
     if not configured_api_key:
         return None
 
     request_api_key = request.headers.get("X-API-Key")
     if request_api_key == configured_api_key:
+        return None
+
+    if session.get("authenticated"):
         return None
 
     return jsonify({"error": "Unauthorized"}), 401
