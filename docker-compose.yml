@@ -11,6 +11,9 @@ services:
       - SDP_API_KEY=${SDP_API_KEY:-}
       - SDP_SECRET_KEY=${SDP_SECRET_KEY:-}
       - SDP_AUDIT_LOG_DIR=${SDP_AUDIT_LOG_DIR:-/var/log/sdp}
+      # SSE-стрим должен переживать gunicorn --timeout (см. Dockerfile)
+      - SDP_SSE_STREAM_TIMEOUT=${SDP_SSE_STREAM_TIMEOUT:-120}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
     volumes:
       - sdp_logs:/var/log/sdp
 

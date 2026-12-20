@@ -4,7 +4,7 @@ import shutil
 import threading
 import time
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, session
 
 from libs.rate_limit import limiter
 from libs.temp_files import save_temp_file
@@ -15,12 +15,20 @@ api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
 
 def _check_api_key():
+    """
+    Разрешает доступ, если SDP_API_KEY не задан (режим без авторизации),
+    либо запрос пришёл с валидным заголовком X-API-Key (программный доступ),
+    либо с авторизованной веб-сессией (cookie — браузер уже вошёл через /deploy/login).
+    """
     configured_api_key = os.getenv("SDP_API_KEY")
     if not configured_api_key:
         return None
 
     request_api_key = request.headers.get("X-API-Key")
     if request_api_key == configured_api_key:
+        return None
+
+    if session.get("authenticated"):
         return None
 
     return jsonify({"error": "Unauthorized"}), 401
@@ -415,13 +423,38 @@ def stream_deployment(deployment_id: str):
     if not job:
         return jsonify({"error": "Deployment not found"}), 404
 
+    # SSE-соединение живёт всё время деплоя. У sync-воркера gunicorn есть
+    # жёсткий worker timeout: если воркер не возвращается из handle_request
+    # дольше этого времени, master убивает его (WORKER TIMEOUT), обрывая поток.
+    # Поэтому держим поток строго короче таймаута и переподключаемся на фронте.
+    # В Docker-образе gunicorn запускается с --timeout 120, поэтому и здесь
+    # дефолт 120с: при таком раскладе поток вообще не рвётся посреди деплоя.
+    try:
+        stream_timeout = float(os.getenv("SDP_SSE_STREAM_TIMEOUT", "120"))
+    except ValueError:
+        stream_timeout = 120.0
+    heartbeat_interval = 10.0
+    deadline = time.monotonic() + max(stream_timeout - 5.0, 5.0)
+
+    # Поддержка Last-Event-ID: браузерный EventSource автоматически шлёт этот
+    # заголовок при переподключении. Продолжаем отдавать события с того же
+    # индекса — так логи не дублируются после reconnect.
+    try:
+        last_event_id = int(request.headers.get("Last-Event-ID", "0"))
+    except (TypeError, ValueError):
+        last_event_id = 0
+    if last_event_id < 0:
+        last_event_id = 0
+
     def generate():
-        last_index = 0
+        last_index = last_event_id
+        last_heartbeat = time.monotonic()
         while True:
             events = SSEBroadcaster.get_events(deployment_id, last_index)
 
             for event in events:
-                yield f"data: {json.dumps(event)}\n\n"
+                # id: позволяет браузеру продолжить стрим без повторов
+                yield f"id: {last_index}\ndata: {json.dumps(event)}\n\n"
                 last_index += 1
 
             current_job = deployment_store.get(deployment_id)
@@ -432,9 +465,26 @@ def stream_deployment(deployment_id: str):
                 yield (
                     f"data: {json.dumps({'type': 'finished', 'status': current_job.service.status})}\n\n"
                 )
-                time.sleep(5)
+                # Короткая пауза вместо time.sleep(5): даём клиенту получить
+                # финальное событие, но не удерживаем воркер без необходимости.
+                pause_deadline = time.monotonic() + 2.0
+                while time.monotonic() < pause_deadline:
+                    yield ": keep-alive\n\n"
+                    time.sleep(0.5)
                 SSEBroadcaster.cleanup_session(deployment_id)
                 deployment_store.remove(deployment_id)
+                break
+
+            now = time.monotonic()
+            if now - last_heartbeat >= heartbeat_interval:
+                # Комментная SSE-строка: сбрасывает буферизацию прокси и
+                # подтверждает живое соединение.
+                yield ": keep-alive\n\n"
+                last_heartbeat = now
+
+            if now >= deadline:
+                # Добровольно закрываем поток до срабатывания worker timeout;
+                # EventSource клиента автоматически переподключится.
                 break
 
             time.sleep(0.5)
