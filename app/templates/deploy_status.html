@@ -94,6 +94,7 @@
         let consoleBuffer = [];
         let isFinished = false;
         let logIndex = 0;
+        const seenLogKeys = new Set(); // защита от дублей логов после reconnect
         let servers = [];            // [{host, port, user, status}, ...]
         let activeHostFilter = null; // null = показывать все логи
 
@@ -206,9 +207,29 @@
             };
         }
 
+        // Форматируем время: сервер отдаёт ISO без смещения ("...12:57:21.123456Z"),
+        // но на случай старых записей без "Z" добавляем UTC-маркер сами,
+        // иначе Date() вернёт Invalid Date / неправильный часовой пояс.
+        function formatTimestamp(ts) {
+            if (!ts) return '--:--:--';
+            let iso = String(ts);
+            if (/^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(iso)) {
+                iso += 'Z';
+            }
+            const d = new Date(iso);
+            if (isNaN(d.getTime())) return '--:--:--';
+            return d.toLocaleTimeString('ru-RU');
+        }
+
         function addLogEntry(entry) {
+            // Защита от дублей после reconnect: одна и та же строка лога
+            // (то же время + источник + текст) не должна появляться дважды.
+            const dupKey = `${entry.timestamp}|${entry.source}|${entry.message}`;
+            if (seenLogKeys.has(dupKey)) return;
+            seenLogKeys.add(dupKey);
+
             const consoleOutput = document.getElementById('consoleOutput');
-            const timestamp = new Date(entry.timestamp).toLocaleTimeString('ru-RU');
+            const timestamp = formatTimestamp(entry.timestamp);
             const host = entry.details && entry.details.host ? entry.details.host : null;
 
             const logDiv = document.createElement('div');

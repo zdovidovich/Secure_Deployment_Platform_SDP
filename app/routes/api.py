@@ -427,21 +427,34 @@ def stream_deployment(deployment_id: str):
     # жёсткий worker timeout: если воркер не возвращается из handle_request
     # дольше этого времени, master убивает его (WORKER TIMEOUT), обрывая поток.
     # Поэтому держим поток строго короче таймаута и переподключаемся на фронте.
+    # В Docker-образе gunicorn запускается с --timeout 120, поэтому и здесь
+    # дефолт 120с: при таком раскладе поток вообще не рвётся посреди деплоя.
     try:
-        stream_timeout = float(os.getenv("SDP_SSE_STREAM_TIMEOUT", "30"))
+        stream_timeout = float(os.getenv("SDP_SSE_STREAM_TIMEOUT", "120"))
     except ValueError:
-        stream_timeout = 30.0
+        stream_timeout = 120.0
     heartbeat_interval = 10.0
     deadline = time.monotonic() + max(stream_timeout - 5.0, 5.0)
 
+    # Поддержка Last-Event-ID: браузерный EventSource автоматически шлёт этот
+    # заголовок при переподключении. Продолжаем отдавать события с того же
+    # индекса — так логи не дублируются после reconnect.
+    try:
+        last_event_id = int(request.headers.get("Last-Event-ID", "0"))
+    except (TypeError, ValueError):
+        last_event_id = 0
+    if last_event_id < 0:
+        last_event_id = 0
+
     def generate():
-        last_index = 0
+        last_index = last_event_id
         last_heartbeat = time.monotonic()
         while True:
             events = SSEBroadcaster.get_events(deployment_id, last_index)
 
             for event in events:
-                yield f"data: {json.dumps(event)}\n\n"
+                # id: позволяет браузеру продолжить стрим без повторов
+                yield f"id: {last_index}\ndata: {json.dumps(event)}\n\n"
                 last_index += 1
 
             current_job = deployment_store.get(deployment_id)
