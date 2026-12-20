@@ -46,9 +46,12 @@ RUN chown -R sdp:sdp /SDP/ansible/inventory /SDP/app
 
 EXPOSE 8080
 
-# Запуск через production WSGI-сервер Gunicorn от имени sdp пользователя
+# Запуск через production WSGI-сервер Gunicorn от имени sdp пользователя.
+# --timeout 120: SSE-поток /deployments/<id>/events живёт дольше дефолтных 30с,
+# при дефолте sync-воркер убивался по WORKER TIMEOUT прямо во время деплоя
+# (приложение дополнительно ограничивает длительность потока SDP_SSE_STREAM_TIMEOUT).
 USER sdp
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "4", "--chdir", "/SDP/app", "app:app"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "4", "--timeout", "120", "--graceful-timeout", "30", "--keep-alive", "5", "--chdir", "/SDP/app", "app:app"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -f http://localhost:8080/health || exit 1

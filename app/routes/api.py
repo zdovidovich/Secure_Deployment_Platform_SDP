@@ -423,8 +423,20 @@ def stream_deployment(deployment_id: str):
     if not job:
         return jsonify({"error": "Deployment not found"}), 404
 
+    # SSE-соединение живёт всё время деплоя. У sync-воркера gunicorn есть
+    # жёсткий worker timeout: если воркер не возвращается из handle_request
+    # дольше этого времени, master убивает его (WORKER TIMEOUT), обрывая поток.
+    # Поэтому держим поток строго короче таймаута и переподключаемся на фронте.
+    try:
+        stream_timeout = float(os.getenv("SDP_SSE_STREAM_TIMEOUT", "30"))
+    except ValueError:
+        stream_timeout = 30.0
+    heartbeat_interval = 10.0
+    deadline = time.monotonic() + max(stream_timeout - 5.0, 5.0)
+
     def generate():
         last_index = 0
+        last_heartbeat = time.monotonic()
         while True:
             events = SSEBroadcaster.get_events(deployment_id, last_index)
 
@@ -440,9 +452,26 @@ def stream_deployment(deployment_id: str):
                 yield (
                     f"data: {json.dumps({'type': 'finished', 'status': current_job.service.status})}\n\n"
                 )
-                time.sleep(5)
+                # Короткая пауза вместо time.sleep(5): даём клиенту получить
+                # финальное событие, но не удерживаем воркер без необходимости.
+                pause_deadline = time.monotonic() + 2.0
+                while time.monotonic() < pause_deadline:
+                    yield ": keep-alive\n\n"
+                    time.sleep(0.5)
                 SSEBroadcaster.cleanup_session(deployment_id)
                 deployment_store.remove(deployment_id)
+                break
+
+            now = time.monotonic()
+            if now - last_heartbeat >= heartbeat_interval:
+                # Комментная SSE-строка: сбрасывает буферизацию прокси и
+                # подтверждает живое соединение.
+                yield ": keep-alive\n\n"
+                last_heartbeat = now
+
+            if now >= deadline:
+                # Добровольно закрываем поток до срабатывания worker timeout;
+                # EventSource клиента автоматически переподключится.
                 break
 
             time.sleep(0.5)

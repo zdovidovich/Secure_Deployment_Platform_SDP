@@ -112,6 +112,22 @@
                 }
 
                 const data = await response.json();
+
+                // Если деплой уже завершился (например, поток SSE был закрыт
+                // сервером для соблюдения gunicorn worker timeout и клиент
+                // переподключился на новый ID после cleanup) — показываем
+                // финальный статус без ожидания события 'finished'.
+                if (data.status === 'success' || data.status === 'error') {
+                    isFinished = true;
+                    updateStatus(data.status);
+                    showFinalReport();
+                    if (eventSource) {
+                        eventSource.close();
+                    }
+                    updateConnectionStatus(false);
+                    return;
+                }
+
                 updateStatus(data.status);
                 if (Array.isArray(data.servers) && data.servers.length) {
                     servers = data.servers.map(s => ({
@@ -170,17 +186,23 @@
 
             eventSource.onerror = () => {
                 updateConnectionStatus(false);
-                addLogEntry({
-                    level: 'error',
-                    message: 'Потеряно соединение с сервером. Попытка переподключения...',
-                    source: 'deployment'
-                });
+
+                // Сервер может штатно закрывать SSE-поток по таймауту воркера —
+                // это не ошибка, reconnect пройдёт молча.
+                const wasOpen = eventSource && eventSource.readyState === EventSource.OPEN;
+                if (!wasOpen) {
+                    addLogEntry({
+                        level: 'error',
+                        message: 'Потеряно соединение с сервером. Попытка переподключения...',
+                        source: 'deployment'
+                    });
+                }
 
                 setTimeout(() => {
                     if (!isFinished) {
-                        connectSSE();
+                        loadInitialStatus().finally(connectSSE);
                     }
-                }, 3000);
+                }, 1000);
             };
         }
 
